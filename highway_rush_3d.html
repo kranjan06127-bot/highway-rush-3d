@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Highway Rush 3D</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;font-family:system-ui,Arial;touch-action:none}
+#game{display:block;width:100vw;height:100vh;background:#87c9ef}
+.hud{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:8px;pointer-events:none;color:white;text-shadow:0 2px 5px #000;font-weight:800}
+.pill{background:#071521b8;border:1px solid #ffffff35;border-radius:13px;padding:8px 12px;min-width:82px;text-align:center}
+.pill small{display:block;font-size:10px;letter-spacing:1px;opacity:.8}.pill span{font-size:19px}
+#overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#06111acc;color:white;text-align:center;padding:24px}
+.panel{max-width:360px;width:100%;background:linear-gradient(160deg,#19364a,#091722);border:1px solid #ffffff30;border-radius:24px;padding:26px 22px;box-shadow:0 18px 60px #0009}
+h1{margin:0 0 8px;font-size:32px;letter-spacing:1px}p{color:#c5d7e2;line-height:1.5}
+button{border:0;border-radius:14px;padding:13px 18px;font-weight:900;font-size:16px;color:#071521;background:linear-gradient(135deg,#ffe36e,#ff9e35);cursor:pointer}
+#start{width:100%;margin-top:12px}
+.controls{position:fixed;bottom:18px;left:0;right:0;display:flex;justify-content:space-between;align-items:end;padding:0 18px;pointer-events:none}
+.cluster{display:flex;gap:12px;pointer-events:auto}
+.ctrl{width:66px;height:66px;border-radius:20px;background:#071521b9;border:2px solid #ffffff65;color:white;font-size:25px;display:grid;place-items:center;user-select:none;-webkit-user-select:none;touch-action:none;box-shadow:0 5px 15px #0005}
+.ctrl:active,.ctrl.active{background:#ffad36;color:#101820}
+.pedals{display:flex;flex-direction:column;gap:9px}
+.pedals .ctrl{width:72px;height:55px;font-size:12px;letter-spacing:.5px}
+#hint{position:fixed;bottom:155px;left:0;right:0;text-align:center;color:#fff;text-shadow:0 2px 4px #000;font-size:12px;pointer-events:none;opacity:.85}
+@media(min-width:700px){.ctrl{width:74px;height:74px}.pedals .ctrl{height:60px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud">
+ <div class="pill"><small>SCORE</small><span id="score">0</span></div>
+ <div class="pill"><small>SPEED</small><span id="speed">0</span><small>KM/H</small></div>
+ <div class="pill"><small>BEST</small><span id="best">0</span></div>
+</div>
+<div id="hint">Hold ◀ ▶ to steer · ACCEL to go · BRAKE to slow</div>
+<div class="controls">
+ <div class="cluster">
+  <div class="ctrl" id="left">◀</div>
+  <div class="ctrl" id="right">▶</div>
+ </div>
+ <div class="pedals">
+  <div class="ctrl" id="accel">ACCEL</div>
+  <div class="ctrl" id="brake">BRAKE</div>
+ </div>
+</div>
+<div id="overlay">
+ <div class="panel">
+  <div style="font-size:42px">🏎️</div>
+  <h1>HIGHWAY RUSH</h1>
+  <p>Dodge traffic, build speed and beat your best score. A little arcade-style 3D highway race!</p>
+  <p style="font-size:12px">Mobile: use the touch controls. Desktop: ← → to steer, ↑ accelerate, ↓ brake.</p>
+  <button id="start">START RACE</button>
+ </div>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+let W=0,H=0,dpr=1, running=false, gameOver=false;
+let speed=0,score=0,best=Number(localStorage.getItem('highwayRushBest')||0);
+let playerX=0, roadOffset=0, traffic=[], spawn=0, last=0, steer=0, accel=false, brake=false;
+$('best').textContent=best;
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+function path(x,y,w,h,color){ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(x-w/2,y);ctx.lineTo(x+w/2,y);ctx.lineTo(x+w*.72,y+h);ctx.lineTo(x-w*.72,y+h);ctx.closePath();ctx.fill()}
+function road(){
+ const horizon=H*.34, bottom=H*1.08, cx=W/2;
+ let rwTop=Math.max(70,W*.12),rwBottom=Math.min(W*.94,900);
+ // sky and distant scenery
+ let sky=ctx.createLinearGradient(0,0,0,horizon);sky.addColorStop(0,'#65b9e8');sky.addColorStop(1,'#d6efff');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+ ctx.fillStyle='#91bd70';ctx.fillRect(0,horizon,W,H-horizon);
+ // hills
+ ctx.fillStyle='#6e9c65';ctx.beginPath();ctx.moveTo(0,horizon+25);
+ for(let x=0;x<=W+20;x+=30)ctx.lineTo(x,horizon+Math.sin(x*.012)*16+Math.cos(x*.025)*8+8);
+ ctx.lineTo(W,horizon+70);ctx.lineTo(0,horizon+70);ctx.fill();
+ // road shoulders
+ path(cx,horizon,rwTop+12,bottom-horizon,'#d5d0c2');
+ path(cx,horizon,rwTop,bottom-horizon,'#343b43');
+ // perspective road markings
+ for(let i=0;i<14;i++){
+  let t=((i/14+roadOffset)%1), y=horizon+Math.pow(t,1.65)*(bottom-horizon);
+  let p=(y-horizon)/(bottom-horizon), rw=rwTop+(rwBottom-rwTop)*p;
+  let dashH=4+28*p, dashW=2+7*p;
+  ctx.fillStyle='#f5f0d9';
+  for(let lane=1;lane<=2;lane++){
+   let x=cx-rw/2+rw*lane/3;
+   ctx.fillRect(x-dashW/2,y,dashW,dashH);
+  }
+  // roadside dashed edge markers
+  ctx.fillStyle='#f5d45b';ctx.fillRect(cx-rw/2-2,y,2+3*p,dashH);
+  ctx.fillRect(cx+rw/2-1,y,2+3*p,dashH);
+ }
+ // roadside trees
+ for(let i=0;i<12;i++){
+  let t=((i/12+roadOffset*.75)%1), y=horizon+Math.pow(t,1.8)*(bottom-horizon);
+  let p=(y-horizon)/(bottom-horizon), rw=rwTop+(rwBottom-rwTop)*p;
+  for(let side of [-1,1]){
+   let x=cx+side*(rw/2+18+70*p);
+   if(x>-80&&x<W+80){ctx.fillStyle='#6a4930';ctx.fillRect(x-3*p,y-18*p,6*p,20*p);ctx.fillStyle=i%2?'#246b43':'#2d7d49';ctx.beginPath();ctx.arc(x,y-25*p,14*p,0,Math.PI*2);ctx.fill()}
+  }
+ }
+}
+function car(x,y,w,h,color,player=false){
+ ctx.save();ctx.translate(x,y);
+ // shadow
+ ctx.fillStyle='#0007';ctx.beginPath();ctx.ellipse(0,h*.42,w*.65,h*.18,0,0,Math.PI*2);ctx.fill();
+ // wheels
+ ctx.fillStyle='#111820';ctx.fillRect(-w*.53,-h*.12,w*.17,h*.42);ctx.fillRect(w*.36,-h*.12,w*.17,h*.42);
+ // body
+ let g=ctx.createLinearGradient(-w/2,0,w/2,0);g.addColorStop(0,'#111');g.addColorStop(.22,color);g.addColorStop(.75,color);g.addColorStop(1,'#222');
+ ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(-w*.42,h*.42);ctx.lineTo(-w*.5,h*.05);ctx.lineTo(-w*.34,-h*.38);ctx.quadraticCurveTo(0,-h*.52,w*.34,-h*.38);ctx.lineTo(w*.5,h*.05);ctx.lineTo(w*.42,h*.42);ctx.closePath();ctx.fill();
+ // windshield
+ ctx.fillStyle='#172e3c';ctx.beginPath();ctx.moveTo(-w*.29,-h*.2);ctx.lineTo(-w*.2,-h*.37);ctx.quadraticCurveTo(0,-h*.43,w*.2,-h*.37);ctx.lineTo(w*.29,-h*.2);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#9dd7e8';ctx.fillRect(-w*.37,h*.13,w*.13,h*.08);ctx.fillRect(w*.24,h*.13,w*.13,h*.08);
+ ctx.fillStyle='#fff2a6';ctx.fillRect(-w*.36,-h*.02,w*.12,h*.07);ctx.fillRect(w*.24,-h*.02,w*.12,h*.07);
+ if(player){ctx.fillStyle='#ffffff55';ctx.fillRect(-w*.04,-h*.38,w*.08,h*.75)}
+ ctx.restore();
+}
+function dimensions(t){let p=(t.y-H*.34)/(H*.72);return {w:22+38*p,h:42+64*p}}
+function spawnCar(){
+ let lane=[-.31,0,.31][Math.floor(Math.random()*3)];
+ traffic.push({lane,y:H*.38-30,color:['#f04444','#f6b83f','#4b8ee8','#e8e8e8','#8a5bd1'][Math.floor(Math.random()*5)],passed:false});
+}
+function drawTraffic(){
+ for(let t of traffic){let p=Math.max(0,Math.min(1,(t.y-H*.34)/(H*.72))),roadW=W*.12+(Math.min(W*.94,900)-W*.12)*p;
+ let x=W/2+t.lane*roadW*1.25;let d=dimensions(t);car(x,t.y,d.w,d.h,t.color)}
+}
+function frame(now){
+ if(!running)return;
+ let dt=Math.min((now-last)/16.67||1,2);last=now;
+ if(accel)speed=Math.min(220,speed+1.15*dt);else speed=Math.max(75,speed-.25*dt);
+ if(brake)speed=Math.max(45,speed-2.2*dt);
+ playerX+=steer*.012*dt*(speed/100+0.4);playerX=Math.max(-.39,Math.min(.39,playerX));
+ roadOffset=(roadOffset+speed*.00016*dt)%1;
+ score+=Math.max(0,(speed-50))*.008*dt;
+ spawn-=dt;if(spawn<=0){spawnCar();spawn=42+Math.random()*38}
+ let playerY=H*.82, playerRoad=W*.12+(Math.min(W*.94,900)-W*.12)*.91;
+ for(let t of traffic){t.y+=(1.2+speed*.018)*dt;
+  let p=Math.max(0,Math.min(1,(t.y-H*.34)/(H*.72))),rw=W*.12+(Math.min(W*.94,900)-W*.12)*p;
+  let tx=W/2+t.lane*rw*1.25, px=W/2+playerX*playerRoad*1.25;
+  let d=dimensions(t), pw=58,ph=104;
+  if(Math.abs(tx-px)<(d.w+pw)*.34 && Math.abs(t.y-playerY)<(d.h+ph)*.34){endGame();return}
+  if(!t.passed&&t.y>playerY+60){t.passed=true;score+=100}
+ }
+ traffic=traffic.filter(t=>t.y<H+150);
+ road();drawTraffic();
+ car(W/2+playerX*playerRoad*1.25,H*.82,58,108,'#ed3038',true);
+ $('score').textContent=Math.floor(score);$('speed').textContent=Math.floor(speed);
+ requestAnimationFrame(frame);
+}
+function start(){traffic=[];score=0;speed=75;playerX=0;roadOffset=0;spawn=30;steer=0;accel=false;brake=false;gameOver=false;running=true;$('overlay').style.display='none';last=performance.now();requestAnimationFrame(frame)}
+function endGame(){running=false;gameOver=true;best=Math.max(best,Math.floor(score));localStorage.setItem('highwayRushBest',best);$('best').textContent=best;
+ $('overlay').innerHTML=`<div class="panel"><div style="font-size:42px">🏁</div><h1>RACE OVER</h1><p>Your score: <b>${Math.floor(score)}</b><br>Best score: <b>${best}</b></p><button id="start" style="width:100%">RACE AGAIN</button></div>`;
+ $('overlay').style.display='flex';$('start').addEventListener('click',start)}
+$('start').addEventListener('click',start);
+function hold(id,down,up){let el=$(id);el.addEventListener('pointerdown',e=>{e.preventDefault();el.classList.add('active');down();try{el.setPointerCapture(e.pointerId)}catch(_){}});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>el.addEventListener(ev,e=>{el.classList.remove('active');up()}))}
+hold('left',()=>steer=-1,()=>{if(steer<0)steer=0});hold('right',()=>steer=1,()=>{if(steer>0)steer=0});hold('accel',()=>accel=true,()=>accel=false);hold('brake',()=>brake=true,()=>brake=false);
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='a')steer=-1;if(e.key==='ArrowRight'||e.key==='d')steer=1;if(e.key==='ArrowUp'||e.key==='w')accel=true;if(e.key==='ArrowDown'||e.key==='s')brake=true});
+addEventListener('keyup',e=>{if(['ArrowLeft','a','ArrowRight','d'].includes(e.key))steer=0;if(['ArrowUp','w'].includes(e.key))accel=false;if(['ArrowDown','s'].includes(e.key))brake=false});
+road();car(W/2,H*.82,58,108,'#ed3038',true);
+})();
+</script>
+</body>
+</html>
